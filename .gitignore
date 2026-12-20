@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Local environment secrets (never commit!)
+.env
+.env.local
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
