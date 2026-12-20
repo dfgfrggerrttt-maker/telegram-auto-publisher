@@ -350,8 +350,7 @@ def main() -> int:
 
             archived_rel = ""
             if not dry_run:
-                archived = safe_move(post_path, PUBLISHED_DIR / month_folder)
-                archived_rel = str(archived.relative_to(REPO_ROOT))
+                post_path.unlink()
 
                 if parsed.metadata.image and not parsed.metadata.image.startswith(("http://", "https://")):
                     media_src = (REPO_ROOT / parsed.metadata.image).resolve()
