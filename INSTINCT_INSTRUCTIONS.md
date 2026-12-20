@@ -7,7 +7,7 @@ This repository is fully automated. Follow these rules to publish AI news and pr
 2. Recommended filename format (controls publish order):
    `YYYY-MM-DD_HHMM_short-slug.md` (e.g., `2026-12-21_0900_gemini-prompt.md`).
 3. Commit and push to `main` (or `master`).
-4. GitHub Actions (`.github/workflows/publish.yml`) triggers automatically, publishes to Telegram, moves the file to `published/YYYY-MM/`, and appends a JSON line to `logs/publish_log.jsonl`.
+4. GitHub Actions (`.github/workflows/publish.yml`) triggers automatically, publishes to Telegram, deletes the successful post file from `queue/`, and appends a JSON line to `logs/publish_log.jsonl`.
 
 ## 2. Supported Post Formats
 
