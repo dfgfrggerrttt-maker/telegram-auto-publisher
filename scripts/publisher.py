@@ -336,7 +336,6 @@ def main() -> int:
             return 1
 
     client = None if dry_run else TelegramClient(token=token)
-    month_folder = datetime.now(timezone.utc).strftime("%Y-%m")
     results: List[Dict[str, Any]] = []
     had_failures = False
 
@@ -354,8 +353,9 @@ def main() -> int:
 
                 if parsed.metadata.image and not parsed.metadata.image.startswith(("http://", "https://")):
                     media_src = (REPO_ROOT / parsed.metadata.image).resolve()
-                    if media_src.exists() and QUEUE_DIR in media_src.parents:
-                        safe_move(media_src, PUBLISHED_DIR / month_folder / "media")
+                    media_dir = QUEUE_DIR / "media"
+                    if media_dir in media_src.parents and media_src.is_file():
+                        media_src.unlink()
 
             record = {
                 "timestamp_utc": timestamp,
