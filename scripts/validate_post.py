@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from formatter import parse_post_file, render_chunks
+from publisher import queued_video_path
 
 
 def validate_file(path: Path) -> bool:
@@ -17,9 +18,16 @@ def validate_file(path: Path) -> bool:
     raw = path.read_text(encoding="utf-8")
     parsed = parse_post_file(raw)
 
-    if not parsed.body and not parsed.metadata.image:
-        print(f"[ERROR] Empty post (no text and no image): {path}")
+    if not (parsed.body or parsed.metadata.image or parsed.metadata.video):
+        print(f"[ERROR] Empty post (no text, image, or video): {path}")
         return False
+
+    if parsed.metadata.video:
+        try:
+            queued_video_path(parsed.metadata.video)
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] Invalid video in {path}: {exc}")
+            return False
 
     chunks, parse_mode = render_chunks(parsed)
     for idx, chunk in enumerate(chunks, start=1):
