@@ -12,6 +12,7 @@ from typing import List, Optional, Tuple
 class PostMetadata:
     parse_mode: str = "markdown"  # markdown | html | plain
     image: Optional[str] = None
+    video: Optional[str] = None
     disable_web_page_preview: bool = False
     disable_notification: bool = False
     pin: bool = False
@@ -84,6 +85,8 @@ def parse_post_file(raw_text: str) -> ParsedPost:
             metadata.parse_mode = val.lower()
         elif key == "image" and val:
             metadata.image = val
+        elif key == "video" and val:
+            metadata.video = val
         elif key == "disable_web_page_preview":
             metadata.disable_web_page_preview = _parse_bool(val, False)
         elif key == "disable_notification":
