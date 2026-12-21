@@ -33,6 +33,18 @@ SUPPORTED_EXTENSIONS = {".md", ".txt"}
 IGNORED_FILENAMES = {"readme.md", ".gitkeep"}
 
 
+def queued_video_path(video: str) -> Path:
+    relative = Path(video)
+    path = (REPO_ROOT / relative).resolve()
+    if relative.is_absolute() or path.suffix.lower() != ".mp4" or (QUEUE_DIR / "media") not in path.parents:
+        raise ValueError("Video must be a local .mp4 file under queue/media/.")
+    if not path.is_file():
+        raise FileNotFoundError(f"Referenced local video not found: {video}")
+    if not 0 < path.stat().st_size <= 50_000_000:
+        raise ValueError("Video must be non-empty and at most 50 MB.")
+    return path
+
+
 def redact_secret(text: str, secret: str) -> str:
     if not secret:
         return text
@@ -190,6 +202,24 @@ class TelegramClient:
 
         return self._request_multipart("sendPhoto", fields, "photo", local_path)
 
+    def send_video(
+        self,
+        chat_id: str,
+        video: Path,
+        caption: Optional[str] = None,
+        parse_mode: Optional[str] = None,
+        disable_notification: bool = False,
+        reply_markup: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        fields = {"chat_id": chat_id, "disable_notification": str(disable_notification).lower(), "supports_streaming": "true"}
+        if caption:
+            fields["caption"] = caption
+        if parse_mode:
+            fields["parse_mode"] = parse_mode
+        if reply_markup:
+            fields["reply_markup"] = json.dumps(reply_markup)
+        return self._request_multipart("sendVideo", fields, "video", video)
+
     def pin_message(self, chat_id: str, message_id: int, disable_notification: bool = True) -> Dict[str, Any]:
         return self._request_json(
             "pinChatMessage",
@@ -244,13 +274,16 @@ def publish_single_post(
     channel_id: str,
     post: ParsedPost,
     dry_run: bool = False,
+    sent_message_ids: Optional[List[int]] = None,
 ) -> List[int]:
-    if not post.body and not post.metadata.image:
-        raise ValueError("Post file is empty (contains neither text nor image).")
+    if not (post.body or post.metadata.image or post.metadata.video):
+        raise ValueError("Post file is empty (no text, image, or video).")
+
+    video = queued_video_path(post.metadata.video) if post.metadata.video else None
 
     chunks, parse_mode = render_chunks(post) if post.body else ([], None)
     reply_markup = build_reply_markup(post.metadata.buttons)
-    message_ids: List[int] = []
+    message_ids = sent_message_ids if sent_message_ids is not None else []
 
     if dry_run:
         return [0]
@@ -258,7 +291,7 @@ def publish_single_post(
     assert client is not None
 
     if post.metadata.image:
-        if len(chunks) == 1 and len(chunks[0]) <= 1024:
+        if video is None and len(chunks) == 1 and len(chunks[0]) <= 1024:
             res = client.send_photo(
                 chat_id=channel_id,
                 image=post.metadata.image,
@@ -276,6 +309,19 @@ def publish_single_post(
                 disable_notification=post.metadata.disable_notification,
             )
             message_ids.append(int(res["result"]["message_id"]))
+
+    if video is not None:
+        can_caption = len(chunks) == 1 and len(chunks[0]) <= 1024
+        res = client.send_video(
+            chat_id=channel_id, video=video,
+            caption=chunks[0] if can_caption else None,
+            parse_mode=parse_mode if can_caption else None,
+            disable_notification=post.metadata.disable_notification,
+            reply_markup=reply_markup if can_caption or not chunks else None,
+        )
+        message_ids.append(int(res["result"]["message_id"]))
+        if can_caption:
+            chunks = []
 
     for idx, chunk in enumerate(chunks):
         is_last = idx == len(chunks) - 1
@@ -342,20 +388,23 @@ def main() -> int:
     for post_path in queue_files:
         timestamp = datetime.now(timezone.utc).isoformat()
         print(f"Processing: {post_path.name}")
+        sent_message_ids: List[int] = []
         try:
             raw = post_path.read_text(encoding="utf-8")
             parsed = parse_post_file(raw)
-            message_ids = publish_single_post(client, channel_id, parsed, dry_run=dry_run)
+            message_ids = publish_single_post(
+                client, channel_id, parsed, dry_run=dry_run, sent_message_ids=sent_message_ids
+            )
 
             archived_rel = ""
             if not dry_run:
                 post_path.unlink()
 
-                if parsed.metadata.image and not parsed.metadata.image.startswith(("http://", "https://")):
-                    media_src = (REPO_ROOT / parsed.metadata.image).resolve()
-                    media_dir = QUEUE_DIR / "media"
-                    if media_dir in media_src.parents and media_src.is_file():
-                        media_src.unlink()
+                for attachment in (parsed.metadata.image, parsed.metadata.video):
+                    if attachment and not attachment.startswith(("http://", "https://")):
+                        media_src = (REPO_ROOT / attachment).resolve()
+                        if (QUEUE_DIR / "media") in media_src.parents and media_src.is_file():
+                            media_src.unlink()
 
             record = {
                 "timestamp_utc": timestamp,
@@ -389,7 +438,7 @@ def main() -> int:
                 "timestamp_utc": timestamp,
                 "file": post_path.name,
                 "status": "failed",
-                "message_ids": [],
+                "message_ids": sent_message_ids,
                 "channel": mask_channel_id(channel_id) if channel_id else "unknown",
                 "archived_to": failed_rel,
                 "error": safe_err,
